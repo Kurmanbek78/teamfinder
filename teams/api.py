@@ -2,16 +2,32 @@ from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from rest_framework import generics, permissions, status
 from rest_framework.decorators import api_view, permission_classes
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from .models import Project, Application, create_notification
 from .serializers import ProjectSerializer, ApplicationSerializer
-from .views import get_user_course, is_teacher
+from .views import (
+    get_user_course,
+    get_user_profile,
+    has_confirmed_group,
+    is_student_applicant,
+    is_teacher,
+)
+
+
+class StandardResultsSetPagination(PageNumberPagination):
+    page_size = 10
+    page_size_query_param = 'page_size'
+    max_page_size = 50
 
 
 class ProjectListAPI(generics.ListAPIView):
-    queryset = Project.objects.filter(status='open', moderation_status='approved')
+    queryset = Project.objects.filter(
+        status='open', moderation_status='approved'
+    ).order_by('-created_at')
     serializer_class = ProjectSerializer
     permission_classes = [permissions.AllowAny]
+    pagination_class = StandardResultsSetPagination
 
 
 class ProjectDetailAPI(generics.RetrieveAPIView):
@@ -23,9 +39,10 @@ class ProjectDetailAPI(generics.RetrieveAPIView):
 class MyApplicationsAPI(generics.ListAPIView):
     serializer_class = ApplicationSerializer
     permission_classes = [permissions.IsAuthenticated]
+    pagination_class = StandardResultsSetPagination
 
     def get_queryset(self):
-        return Application.objects.filter(applicant=self.request.user)
+        return Application.objects.filter(applicant=self.request.user).order_by('-created_at')
 
 
 @api_view(['POST'])
@@ -35,10 +52,27 @@ def apply_api(request, pk):
     if project.owner == request.user:
         return Response({'detail': 'Нельзя подать заявку на свой проект'},
                         status=status.HTTP_403_FORBIDDEN)
+    profile = get_user_profile(request.user)
+    if profile is None:
+        return Response({'detail': 'Заполните профиль перед подачей заявки'},
+                        status=status.HTTP_403_FORBIDDEN)
     if is_teacher(request.user):
         return Response({'detail': 'Преподаватели не подают заявки в студенческие проекты'},
                         status=status.HTTP_403_FORBIDDEN)
-    if get_user_course(project.owner) != get_user_course(request.user):
+    if not is_student_applicant(request.user):
+        return Response({'detail': 'Подавать заявки могут только студенты'},
+                        status=status.HTTP_403_FORBIDDEN)
+    if not has_confirmed_group(request.user):
+        return Response(
+            {'detail': 'Для этого действия нужно, чтобы администратор подтвердил вашу учебную группу'},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+    owner_course = get_user_course(project.owner)
+    user_course = get_user_course(request.user)
+    if owner_course is None or user_course is None:
+        return Response({'detail': 'У автора проекта или студента не указан курс'},
+                        status=status.HTTP_403_FORBIDDEN)
+    if owner_course != user_course:
         return Response({'detail': 'Подать заявку могут только студенты того же курса'},
                         status=status.HTTP_403_FORBIDDEN)
     if project.status != 'open' or (

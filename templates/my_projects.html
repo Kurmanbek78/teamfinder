@@ -8,11 +8,18 @@
         </div>
         <div class="command-actions">
             <span class="spec-counter">Всего: <strong>{{ projects|length }}</strong></span>
-            {% if user.profile.role == 'student' or user.profile.role == 'author' %}
+            {% if can_create_project %}
                 <a class="btn" href="{% url 'project_create' %}">+ Создать проект</a>
+            {% elif current_profile.role == 'student' or current_profile.role == 'author' %}
+                <a class="btn btn-ghost btn-small" href="{% url 'profile_edit' %}">Подтвердите учебную группу</a>
             {% endif %}
         </div>
     </div>
+    {% if current_profile and current_profile.role in 'student,author' and current_profile.group_status != 'confirmed' %}
+        <div class="msg warning" style="margin-top: 14px; margin-bottom: 0;">
+            Для создания проектов нужно, чтобы администратор подтвердил вашу учебную группу.
+        </div>
+    {% endif %}
 </section>
 
 <div class="rows">

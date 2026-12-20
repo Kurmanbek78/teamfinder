@@ -1317,6 +1317,56 @@ form input[type=file] {
 }
 
 /* ==========================================================================
+   Пагинация каталога проектов
+   ========================================================================== */
+.pagination {
+  margin-top: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.pagination-pages {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.page-link,
+.page-ellipsis {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  text-decoration: none;
+}
+.page-link {
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  color: var(--ink-soft);
+}
+.page-link:hover {
+  border-color: var(--pen-text);
+  color: var(--ink);
+  background: var(--surface-hover);
+}
+.page-link.active {
+  background: var(--pen);
+  border-color: var(--pen);
+  color: var(--ink);
+  font-weight: 600;
+}
+.page-ellipsis {
+  color: var(--muted);
+}
+
+/* ==========================================================================
    Адаптивность для планшетов и телефонов (до 360px без горизонтального скролла)
    ========================================================================== */
 @media (max-width: 960px) {

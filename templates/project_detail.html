@@ -181,6 +181,18 @@
         {% elif user.is_authenticated and already_applied %}
             <h2 class="panel-title">Заявка отправлена</h2>
             <p class="muted">Статус смотрите в разделе <a href="{% url 'my_applications' %}">«Мои заявки»</a>.</p>
+        {% elif user.is_authenticated and not user_profile %}
+            <h2 class="panel-title">Профиль не заполнен</h2>
+            <p class="muted">Заполните <a href="{% url 'profile_edit' %}">профиль</a>, укажите курс и дождитесь подтверждения учебной группы, чтобы подавать заявки.</p>
+        {% elif user.is_authenticated and not user_group_confirmed %}
+            <h2 class="panel-title">Группа не подтверждена</h2>
+            <p class="muted">Подавать заявки могут студенты после подтверждения учебной группы администратором. Статус можно проверить в <a href="{% url 'profile_edit' %}">профиле</a>.</p>
+        {% elif user.is_authenticated and not user_has_course %}
+            <h2 class="panel-title">Курс не указан</h2>
+            <p class="muted">Укажите курс и учебную группу в <a href="{% url 'profile_edit' %}">профиле</a>, чтобы подавать заявки.</p>
+        {% elif user.is_authenticated and not owner_has_course %}
+            <h2 class="panel-title">Ограничение по курсу</h2>
+            <p class="muted">У автора проекта не указан курс, поэтому подача заявок временно недоступна.</p>
         {% elif user.is_authenticated and not same_course %}
             <h2 class="panel-title">Ограничение по курсу</h2>
             <p class="muted">
@@ -197,6 +209,8 @@
         {% elif not user.is_authenticated %}
             <h2 class="panel-title">Хотите участвовать?</h2>
             <p><a href="{% url 'login' %}">Войдите</a>, чтобы подать заявку.</p>
+        {% elif user_profile.role == 'teacher' or user_profile.role == 'admin' or user.is_staff %}
+            <p class="muted">Подача заявок доступна только студентам.</p>
         {% else %}
             <p class="muted">Набор в этот проект закрыт.</p>
         {% endif %}

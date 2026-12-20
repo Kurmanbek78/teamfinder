@@ -9,18 +9,22 @@ from .admin import ProfileAdmin
 from .models import StudyGroup, Profile, Project, Application, Skill, ChatMessage, Notification
 
 
-def make_user(username, role, course=None, study_group=None):
+def make_user(username, role, course=None, study_group=None, group_status='confirmed'):
     user = User.objects.create_user(username=username, password='pass12345')
     Profile.objects.create(
-        user=user, role=role, course=course, study_group=study_group
+        user=user,
+        role=role,
+        course=course,
+        study_group=study_group,
+        group_status=group_status,
     )
     return user
 
 
 class TeamFinderTests(TestCase):
     def setUp(self):
-        self.author = make_user('author1', 'author')
-        self.member = make_user('member1', 'member')
+        self.author = make_user('author1', 'author', course=1)
+        self.member = make_user('member1', 'member', course=1)
         self.skill = Skill.objects.create(name='Python')
         self.project = Project.objects.create(
             owner=self.author, title='Тестовый проект', description='Описание'
@@ -74,7 +78,9 @@ class TeamFinderTests(TestCase):
     def test_api_projects_list(self):
         response = self.client.get(reverse('api_projects'))
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()[0]['title'], 'Тестовый проект')
+        payload = response.json()
+        self.assertEqual(payload['count'], 1)
+        self.assertEqual(payload['results'][0]['title'], 'Тестовый проект')
 
     def test_api_my_applications_requires_login(self):
         response = self.client.get(reverse('api_my_applications'))
@@ -124,7 +130,7 @@ class TeamFinderTests(TestCase):
         self.assertNotContains(home_resp, 'Проект на модерации')
 
         api_list_resp = self.client.get(reverse('api_projects'))
-        titles = [item['title'] for item in api_list_resp.json()]
+        titles = [item['title'] for item in api_list_resp.json()['results']]
         self.assertNotIn('Проект на модерации', titles)
 
         api_detail_resp = self.client.get(
@@ -403,7 +409,7 @@ class TeamFinderTests(TestCase):
         project = Project.objects.get(title='Проект с уведомлениями')
         self.assertTrue(
             Notification.objects.filter(
-                recipient=teacher, event_key=f'project_pending:{project.pk}'
+                recipient=teacher, event_key=f'project_pending:{project.pk}:v1'
             ).exists()
         )
 
@@ -414,7 +420,7 @@ class TeamFinderTests(TestCase):
             {'rejection_reason': 'Доработайте описание'},
         )
         reject_notif = Notification.objects.filter(
-            recipient=owner, event_key__startswith=f'proj_mod:{project.pk}:rejected:'
+            recipient=owner, event_key=f'proj_mod:{project.pk}:v1:rejected'
         ).first()
         self.assertIsNotNone(reject_notif)
         self.assertIn('Доработайте описание', reject_notif.message)
@@ -424,7 +430,9 @@ class TeamFinderTests(TestCase):
         self.client.post(reverse('project_moderate', args=[project.pk, 'approve']))
         self.assertEqual(
             Notification.objects.filter(
-                recipient=owner, event_key=f'proj_mod:{project.pk}:approved'
+                recipient=owner,
+                event_key__startswith=f'proj_mod:{project.pk}:',
+                event_key__endswith=':approved',
             ).count(),
             1,
         )
@@ -446,7 +454,7 @@ class TeamFinderTests(TestCase):
         self.client.post(reverse('application_decide', args=[app.pk, 'accept']))
         self.assertEqual(
             Notification.objects.filter(
-                recipient=applicant, event_key=f'app_status:{app.pk}:accepted'
+                recipient=applicant, event_key=f'app_status:{app.pk}:v1:accepted'
             ).count(),
             1,
         )
@@ -468,20 +476,23 @@ class TeamFinderTests(TestCase):
         )
 
         # 7. Подтверждение учебной группы администратором (без дубликатов при повторном вызове)
+        pending_student = make_user(
+            'n_pending_stud', 'student', course=2, study_group=group_c2, group_status='pending'
+        )
         profile_admin = ProfileAdmin(Profile, AdminSite())
-        profile_admin.confirm_groups(None, Profile.objects.filter(pk=applicant.profile.pk))
-        profile_admin.confirm_groups(None, Profile.objects.filter(pk=applicant.profile.pk))
+        profile_admin.confirm_groups(None, Profile.objects.filter(pk=pending_student.profile.pk))
+        profile_admin.confirm_groups(None, Profile.objects.filter(pk=pending_student.profile.pk))
         self.assertEqual(
             Notification.objects.filter(
-                recipient=applicant,
-                event_key=f'group_confirmed:{applicant.profile.pk}:{group_c2.id}',
+                recipient=pending_student,
+                event_key=f'group_confirmed:{pending_student.profile.pk}:{group_c2.id}',
             ).count(),
             1,
         )
 
     def test_notifications_isolation_and_mark_read(self):
-        user1 = make_user('u_notif1', 'student', course=1)
-        user2 = make_user('u_notif2', 'student', course=1)
+        user1 = make_user('u_notif1', 'student', course=1, group_status='pending')
+        user2 = make_user('u_notif2', 'student', course=1, group_status='pending')
         n1 = Notification.objects.create(
             recipient=user1, message='Личное уведомление 1', link='/'
         )
@@ -520,5 +531,256 @@ class TeamFinderTests(TestCase):
         self.assertEqual(
             Notification.objects.filter(recipient=user1, is_read=False).count(), 0
         )
+
+    def test_unconfirmed_group_blocks_project_create_and_apply(self):
+        make_user('stud_pending', 'student', course=1, group_status='pending')
+        self.client.login(username='stud_pending', password='pass12345')
+
+        home_resp = self.client.get(reverse('home'))
+        self.assertEqual(home_resp.status_code, 200)
+        self.assertContains(
+            home_resp,
+            'Для создания проектов и подачи заявок нужно, чтобы администратор подтвердил вашу учебную группу.',
+        )
+        my_proj_resp = self.client.get(reverse('my_projects'))
+        self.assertEqual(my_proj_resp.status_code, 200)
+        self.assertContains(
+            my_proj_resp,
+            'Для создания проектов нужно, чтобы администратор подтвердил вашу учебную группу.',
+        )
+
+        self.assertEqual(self.client.get(reverse('project_create')).status_code, 403)
+        self.assertEqual(
+            self.client.post(
+                reverse('project_create'),
+                {'title': 'Нельзя', 'description': 'Текст', 'status': 'open'},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                reverse('project_apply', args=[self.project.pk]),
+                {'message': 'Заявка'},
+            ).status_code,
+            403,
+        )
+        api_resp = self.client.post(
+            reverse('api_apply', args=[self.project.pk]),
+            {'message': 'API заявка'},
+        )
+        self.assertEqual(api_resp.status_code, 403)
+        self.assertEqual(
+            api_resp.json()['detail'],
+            'Для этого действия нужно, чтобы администратор подтвердил вашу учебную группу',
+        )
+
+    def test_missing_profile_or_course_blocks_actions(self):
+        make_user('stud_nocourse', 'student', course=None, group_status='confirmed')
+        User.objects.create_user(username='bare_user', password='pass12345')
+        no_course_owner = make_user(
+            'owner_nocourse', 'student', course=None, group_status='confirmed'
+        )
+        no_course_project = Project.objects.create(
+            owner=no_course_owner,
+            title='Проект без курса',
+            description='Описание',
+            moderation_status='approved',
+        )
+        confirmed_c1 = make_user('stud_ok', 'student', course=1, group_status='confirmed')
+
+        for uname in ('stud_nocourse', 'bare_user'):
+            self.client.login(username=uname, password='pass12345')
+            self.assertEqual(self.client.get(reverse('project_create')).status_code, 403)
+            self.assertEqual(
+                self.client.post(
+                    reverse('project_apply', args=[self.project.pk]),
+                    {'message': 'Заявка'},
+                ).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post(
+                    reverse('api_apply', args=[self.project.pk]),
+                    {'message': 'API заявка'},
+                ).status_code,
+                403,
+            )
+            self.assertEqual(self.client.get(reverse('home')).status_code, 200)
+            self.assertEqual(
+                self.client.get(reverse('project_detail', args=[self.project.pk])).status_code,
+                200,
+            )
+
+        self.client.login(username='stud_ok', password='pass12345')
+        self.client.post(
+            reverse('project_apply', args=[no_course_project.pk]),
+            {'message': 'Проверка курса'},
+        )
+        self.assertFalse(
+            Application.objects.filter(
+                project=no_course_project, applicant=confirmed_c1
+            ).exists()
+        )
+        self.assertEqual(
+            self.client.post(
+                reverse('api_apply', args=[no_course_project.pk]),
+                {'message': 'Проверка курса API'},
+            ).status_code,
+            403,
+        )
+
+    def test_editing_rejected_project_returns_to_moderation(self):
+        teacher = make_user('remod_teacher', 'teacher')
+        owner = make_user('remod_owner', 'student', course=2, group_status='confirmed')
+        self.client.login(username='remod_owner', password='pass12345')
+        self.client.post(reverse('project_create'), {
+            'title': 'Проект для повторной модерации',
+            'description': 'Версия 1',
+            'status': 'open',
+        })
+        project = Project.objects.get(title='Проект для повторной модерации')
+
+        # Преподаватель отклоняет проект с причиной
+        self.client.login(username='remod_teacher', password='pass12345')
+        self.client.post(
+            reverse('project_moderate', args=[project.pk, 'reject']),
+            {'rejection_reason': 'Доработайте описание'},
+        )
+        project.refresh_from_db()
+        self.assertEqual(project.moderation_status, 'rejected')
+
+        # Редактирование отклонённого проекта возвращает его на модерацию
+        self.client.login(username='remod_owner', password='pass12345')
+        self.client.post(reverse('project_edit', args=[project.pk]), {
+            'title': 'Проект для повторной модерации (исправлен)',
+            'description': 'Версия 2',
+            'status': 'open',
+        })
+        project.refresh_from_db()
+        self.assertEqual(project.moderation_status, 'pending')
+        self.assertEqual(project.rejection_reason, '')
+        self.assertEqual(
+            Notification.objects.filter(
+                recipient=teacher, event_key__startswith=f'project_pending:{project.pk}:'
+            ).count(),
+            2,
+        )
+
+        # Одобрение и повторное редактирование также возвращает на модерацию
+        self.client.login(username='remod_teacher', password='pass12345')
+        self.client.post(reverse('project_moderate', args=[project.pk, 'approve']))
+        self.client.login(username='remod_owner', password='pass12345')
+        self.client.post(reverse('project_edit', args=[project.pk]), {
+            'title': 'Проект для повторной модерации (версия 3)',
+            'description': 'Версия 3',
+            'status': 'open',
+        })
+        project.refresh_from_db()
+        self.assertEqual(project.moderation_status, 'pending')
+        self.assertEqual(
+            Notification.objects.filter(
+                recipient=teacher, event_key__startswith=f'project_pending:{project.pk}:'
+            ).count(),
+            3,
+        )
+
+    def test_repeated_accept_decision_does_not_duplicate_notification(self):
+        owner = make_user('idem_owner', 'student', course=2, group_status='confirmed')
+        app_acc = make_user('idem_acc', 'student', course=2, group_status='confirmed')
+        app_rej = make_user('idem_rej', 'student', course=2, group_status='confirmed')
+        project = Project.objects.create(
+            owner=owner,
+            title='Идемпотентные решения',
+            description='Описание',
+            moderation_status='approved',
+        )
+        a1 = Application.objects.create(project=project, applicant=app_acc)
+        a2 = Application.objects.create(project=project, applicant=app_rej)
+
+        self.client.login(username='idem_owner', password='pass12345')
+        # Повторный accept не создаёт дубликат уведомления
+        self.client.post(reverse('application_decide', args=[a1.pk, 'accept']))
+        self.client.post(reverse('application_decide', args=[a1.pk, 'accept']))
+        self.assertEqual(
+            Notification.objects.filter(
+                recipient=app_acc, event_key__startswith=f'app_status:{a1.pk}:'
+            ).count(),
+            1,
+        )
+
+        # Удаление и повторное принятие в новом цикле создаёт новое уведомление
+        self.client.post(reverse('application_decide', args=[a1.pk, 'remove']))
+        self.client.post(reverse('application_decide', args=[a1.pk, 'remove']))
+        self.client.post(reverse('application_decide', args=[a1.pk, 'accept']))
+        self.assertEqual(
+            Notification.objects.filter(
+                recipient=app_acc,
+                event_key__startswith=f'app_status:{a1.pk}:',
+                event_key__endswith=':accepted',
+            ).count(),
+            2,
+        )
+        self.assertEqual(
+            Notification.objects.filter(
+                recipient=app_acc,
+                event_key__startswith=f'app_status:{a1.pk}:',
+                event_key__endswith=':rejected',
+            ).count(),
+            1,
+        )
+
+        self.client.post(reverse('application_decide', args=[a2.pk, 'reject']))
+        self.client.post(reverse('application_decide', args=[a2.pk, 'reject']))
+        self.assertEqual(
+            Notification.objects.filter(
+                recipient=app_rej, event_key__startswith=f'app_status:{a2.pk}:'
+            ).count(),
+            1,
+        )
+
+    def test_catalog_and_api_pagination(self):
+        django_skill = Skill.objects.create(name='Django')
+        self.member.profile.skills.add(self.skill, django_skill)
+        for i in range(12):
+            proj = Project.objects.create(
+                owner=self.author,
+                title=f'Проект каталога {i + 1:02d}',
+                description='Описание',
+                status='open',
+                moderation_status='approved',
+            )
+            if i == 0:
+                proj.required_skills.add(self.skill, django_skill)
+
+        # 13 проектов в каталоге: по 9 на страницу -> 9 на 1-й странице, 4 на 2-й
+        page1 = self.client.get(reverse('home'))
+        self.assertEqual(page1.status_code, 200)
+        self.assertEqual(len(page1.context['projects']), 9)
+        self.assertEqual(page1.context['page_obj'].paginator.count, 13)
+
+        page2 = self.client.get(reverse('home'), {'page': 2})
+        self.assertEqual(page2.status_code, 200)
+        self.assertEqual(len(page2.context['projects']), 4)
+
+        self.client.login(username='member1', password='pass12345')
+        match_p1 = self.client.get(reverse('home'), {'sort': 'match', 'page': 1})
+        self.assertEqual(match_p1.status_code, 200)
+        self.assertEqual(match_p1.context['projects'][0].title, 'Проект каталога 01')
+
+        # REST API: по 10 записей по умолчанию, настройка page_size до 50
+        api_p1 = self.client.get(reverse('api_projects'))
+        self.assertEqual(api_p1.status_code, 200)
+        self.assertEqual(api_p1.json()['count'], 13)
+        self.assertEqual(len(api_p1.json()['results']), 10)
+        self.assertIsNotNone(api_p1.json()['next'])
+
+        api_p2 = self.client.get(reverse('api_projects'), {'page': 2})
+        self.assertEqual(api_p2.status_code, 200)
+        self.assertEqual(len(api_p2.json()['results']), 3)
+        self.assertIsNone(api_p2.json()['next'])
+
+        api_custom = self.client.get(reverse('api_projects'), {'page_size': 5})
+        self.assertEqual(api_custom.status_code, 200)
+        self.assertEqual(len(api_custom.json()['results']), 5)
 
 

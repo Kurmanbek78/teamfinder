@@ -7,12 +7,14 @@
             <p>Выберите проект своего курса, где пригодятся ваши навыки, или опубликуйте собственную идею и соберите команду для курсовой, диплома или хакатона.</p>
         </div>
         <div class="command-actions">
-            <span class="spec-counter">Найдено проектов: <strong>{{ projects|length }}</strong></span>
+            <span class="spec-counter">Найдено проектов: <strong>{{ page_obj.paginator.count }}</strong></span>
             {% if user.is_authenticated %}
-                {% if user.profile.role == 'teacher' or user.profile.role == 'admin' or user.is_staff %}
+                {% if current_profile.role == 'teacher' or current_profile.role == 'admin' or user.is_staff %}
                     <a class="btn" href="{% url 'moderation_list' %}">Модерация проектов</a>
-                {% elif user.profile.role == 'student' or user.profile.role == 'author' %}
+                {% elif can_create_project %}
                     <a class="btn" href="{% url 'project_create' %}">+ Создать проект</a>
+                {% elif current_profile.role == 'student' or current_profile.role == 'author' %}
+                    <a class="btn btn-ghost" href="{% url 'profile_edit' %}" title="Для создания проекта нужна подтверждённая группа и указанный курс">Подтвердите учебную группу</a>
                 {% endif %}
                 <a class="btn btn-ghost" href="{% url 'profile_edit' %}">Настроить навыки и направления</a>
             {% else %}
@@ -21,6 +23,11 @@
             {% endif %}
         </div>
     </div>
+    {% if user.is_authenticated and current_profile and current_profile.role in 'student,author' and current_profile.group_status != 'confirmed' %}
+        <div class="msg warning" style="margin-top: 14px; margin-bottom: 0;">
+            Для создания проектов и подачи заявок нужно, чтобы администратор подтвердил вашу учебную группу.
+        </div>
+    {% endif %}
 
     <form method="get" action="{% url 'home' %}" class="filter-bar">
         <div class="filter-field filter-field-search">
@@ -143,4 +150,26 @@
         {% endif %}
     {% endfor %}
 </div>
+
+{% if page_obj.has_other_pages %}
+    <nav class="pagination" aria-label="Постраничная навигация по проектам">
+        {% if page_obj.has_previous %}
+            <a class="btn btn-ghost btn-small" href="?{% if query_string %}{{ query_string }}&{% endif %}page={{ page_obj.previous_page_number }}">← Назад</a>
+        {% endif %}
+        <div class="pagination-pages">
+            {% for num in page_obj.paginator.get_elided_page_range %}
+                {% if num == page_obj.paginator.ELLIPSIS %}
+                    <span class="page-ellipsis">…</span>
+                {% elif num == page_obj.number %}
+                    <span class="page-link active" aria-current="page">{{ num }}</span>
+                {% else %}
+                    <a class="page-link" href="?{% if query_string %}{{ query_string }}&{% endif %}page={{ num }}">{{ num }}</a>
+                {% endif %}
+            {% endfor %}
+        </div>
+        {% if page_obj.has_next %}
+            <a class="btn btn-ghost btn-small" href="?{% if query_string %}{{ query_string }}&{% endif %}page={{ page_obj.next_page_number }}">Вперёд →</a>
+        {% endif %}
+    </nav>
+{% endif %}
 {% endblock %}
